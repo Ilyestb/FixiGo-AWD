@@ -13,6 +13,7 @@ import tn.fixigo.catalogueservice.repositories.ServiceOfferRepository;
 import java.math.BigDecimal;
 
 @Component
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "fixigo.seed", matchIfMissing = true)
 @RequiredArgsConstructor
 public class DataSeeder implements CommandLineRunner {
 
@@ -45,12 +46,18 @@ public class DataSeeder implements CommandLineRunner {
         offers.save(offer("Entretien climatiseur", "50.00", 90, p4, clim));
     }
 
-    /** Lie le compte Keycloak artisan1 (email artisan1@fixigo.tn) a son profil Professional. */
     private void linkKeycloakAccounts() {
+        var accounts = java.util.Map.of(
+                "Karim Plombier", "artisan1",
+                "Sami Électricien", "artisan2",
+                "Leila Ménage", "artisan3",
+                "Nour Clim", "artisan4");
         professionals.findAll().forEach(p -> {
-            if ("Karim Plombier".equals(p.getName()) && (p.getUsername() == null || p.getUsername().isBlank())) {
-                p.setUsername("artisan1");
-                if (p.getEmail() == null) p.setEmail("artisan1@fixigo.tn");
+            String username = accounts.get(p.getName());
+            if (username != null && (p.getUsername() == null || p.getUsername().isBlank())
+                    && professionals.findByUsernameIgnoreCase(username).isEmpty()) {
+                p.setUsername(username);
+                if (p.getEmail() == null || p.getEmail().isBlank()) p.setEmail(username + "@fixigo.tn");
                 professionals.save(p);
             }
         });

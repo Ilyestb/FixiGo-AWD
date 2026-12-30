@@ -23,7 +23,7 @@
 ┌───────────────┐  ┌───────────────┐ ┌──────────┐ ┌──────────────┐ ┌───────────────────┐
 │   Catalogue   │  │    Booking    │ │  Review  │ │   Payment    │ │   Availability    │
 │    (:8086)    │◄─┤    (:8087)    │◄┤ (:8088)  │ │   (:8094)    │ │     (:8089)       │
-│      H2       │  │      H2       │ │    H2    │ │ MySQL (3306) │ │  MongoDB (27017)  │
+│     MySQL     │  │  PostgreSQL   │ │ MongoDB  │ │ MySQL (3306) │ │  MongoDB (27017)  │
 └───────────────┘  └───────┬───────┘ └────▲─────┘ └──────┬───────┘ └─────────▲─────────┘
                            │              │              │                   │
                            └──────────────┴──────────────┴───────────────────┘
@@ -39,9 +39,9 @@
 |---|---|---:|---:|---|
 | **eureka-server** | — | `8761` | `8762` | http://localhost:8761 |
 | **api-gateway** | — | `9000` | `9090` | http://localhost:9000/swagger-ui.html |
-| **catalogue-service** | H2 (`catalogue_db`) | `8086` | `8186` | http://localhost:8086/swagger-ui.html |
-| **booking-service** | H2 (`booking_db`) | `8087` | `8187` | http://localhost:8087/swagger-ui.html |
-| **review-service** | H2 (`review_db`) | `8088` | `8188` | http://localhost:8088/swagger-ui.html |
+| **catalogue-service** | MySQL (`catalogue_db`) | `8086` | `8186` | http://localhost:8086/swagger-ui.html |
+| **booking-service** | PostgreSQL (`booking_db`) | `8087` | `8187` | http://localhost:8087/swagger-ui.html |
+| **review-service** | MongoDB (`review_db`) | `8088` | `8188` | http://localhost:8088/swagger-ui.html |
 | **availability-service** | MongoDB (`fixigo_availability`) | `8089` | `8189` | http://localhost:8089/swagger-ui.html |
 | **payment-service** | MySQL (`payment_db`) | `8094` | `8194` | http://localhost:8094/swagger-ui.html |
 | **Frontend (React/Vite)** | — | `5173` | `5174` | http://localhost:5173 |
@@ -51,6 +51,20 @@
 | **MySQL** | XAMPP / Docker | `3306` | `3308` | — |
 
 ---
+
+### Consulter les bases de développement Docker
+
+Les liens ci-dessous ouvrent les interfaces locales. Dans Adminer, choisir la table puis **Sélectionner les données**. PostgreSQL utilise le schéma `public`. Les noms de serveurs indiqués ici sont ceux du réseau Docker.
+
+| Service | Interface | Serveur | Base | Utilisateur | Mot de passe local | Port Windows |
+|---|---|---|---|---|---|---|
+| Réservations | [Adminer PostgreSQL](http://127.0.0.1:8081/?pgsql=postgres&username=booking&db=booking_db) | postgres | booking_db | booking | booking_local | 5433 |
+| Catalogue | [Adminer MySQL](http://127.0.0.1:8081/?server=catalogue-mysql&username=catalogue&db=catalogue_db) | catalogue-mysql | catalogue_db | catalogue | catalogue_local | 3309 |
+| Paiements | [Adminer MySQL](http://127.0.0.1:8081/?server=mysql&username=root&db=payment_db) | mysql | payment_db | root | root | 3308 |
+| Avis et réclamations | [Mongo Express](http://127.0.0.1:8082/db/review_db) | mongodb | review_db | fixigo | mongo_local | 27018 |
+| Disponibilités | [Mongo Express](http://127.0.0.1:8082/db/fixigo_availability) | mongodb | fixigo_availability | fixigo | mongo_local | 27018 |
+
+Les identifiants Mongo Express sont ceux de l’interface web. Les données des trois services migrés sont dans des volumes nommés. Utiliser `docker compose stop` puis `docker compose start` pour garder aussi les données des conteneurs de développement. Ne pas supprimer les volumes. La configuration est prévue pour un poste de développement local.
 
 ## 3. Communication Inter-Services
 
@@ -89,7 +103,7 @@
 ## 5. Lancement du Projet
 
 ### Mode Développement Local
-1. Démarrer MySQL (`payment_db`), MongoDB (`27017`), RabbitMQ (`5672/15672`), Keycloak (`8180`).
+1. Démarrer les bases avec `docker compose up -d postgres catalogue-mysql mysql mongodb`. Pour le paiement, configurer le port MySQL 3308 et les identifiants Docker. Démarrer aussi RabbitMQ et Keycloak avec les ports attendus par les services locaux.
 2. Compiler et lancer dans l'ordre : `eureka-server` → `catalogue-service`, `booking-service`, `review-service`, `availability-service`, `payment-service --spring.profiles.active=real` → `api-gateway`.
 3. Lancer le Frontend :
    ```bash
@@ -98,7 +112,7 @@
    npm run dev
    ```
 
-### Mode Docker Compose (12 conteneurs)
+### Mode Docker Compose (16 conteneurs)
 ```bash
 docker compose config
 docker compose up -d --build

@@ -51,6 +51,33 @@
       "realmRoles": ["ARTISAN"]
     },
     {
+      "username": "artisan2",
+      "enabled": true,
+      "email": "artisan2@fixigo.tn",
+      "firstName": "Sami",
+      "lastName": "Électricien",
+      "credentials": [{ "type": "password", "value": "artisan123", "temporary": false }],
+      "realmRoles": ["ARTISAN"]
+    },
+    {
+      "username": "artisan3",
+      "enabled": true,
+      "email": "artisan3@fixigo.tn",
+      "firstName": "Leila",
+      "lastName": "Ménage",
+      "credentials": [{ "type": "password", "value": "artisan123", "temporary": false }],
+      "realmRoles": ["ARTISAN"]
+    },
+    {
+      "username": "artisan4",
+      "enabled": true,
+      "email": "artisan4@fixigo.tn",
+      "firstName": "Nour",
+      "lastName": "Clim",
+      "credentials": [{ "type": "password", "value": "artisan123", "temporary": false }],
+      "realmRoles": ["ARTISAN"]
+    },
+    {
       "username": "admin1",
       "enabled": true,
       "email": "admin1@fixigo.tn",

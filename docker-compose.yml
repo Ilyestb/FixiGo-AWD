@@ -1,6 +1,62 @@
 name: fixigo-awd
 
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: booking_db
+      POSTGRES_USER: booking
+      POSTGRES_PASSWORD: booking_local
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: ["booking-pg:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U booking -d booking_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    networks: [fixigo-net]
+
+  catalogue-mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: catalogue_db
+      MYSQL_USER: catalogue
+      MYSQL_PASSWORD: catalogue_local
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    ports: ["127.0.0.1:3309:3306"]
+    volumes: ["catalogue-mysql-data:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 25
+    restart: unless-stopped
+    networks: [fixigo-net]
+
+  adminer:
+    image: adminer:5
+    ports: ["127.0.0.1:8081:8080"]
+    environment:
+      ADMINER_DEFAULT_SERVER: catalogue-mysql
+    restart: unless-stopped
+    networks: [fixigo-net]
+
+  mongo-express:
+    image: mongo-express:1.0.2-20
+    ports: ["127.0.0.1:8082:8081"]
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://mongodb:27017/
+      ME_CONFIG_BASICAUTH_ENABLED: "true"
+      ME_CONFIG_BASICAUTH_USERNAME: fixigo
+      ME_CONFIG_BASICAUTH_PASSWORD: mongo_local
+      ME_CONFIG_OPTIONS_READONLY: "true"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [fixigo-net]
+
   mysql:
     image: mysql:8.0
     container_name: fixigo-compose-mysql
@@ -20,14 +76,16 @@ services:
 
   mongodb:
     image: mongo:7
+    volumes: ["mongo-data:/data/db"]
     container_name: fixigo-compose-mongo
     ports:
       - "27018:27017"
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ ping: 1 }).ok"]
       interval: 10s
-      timeout: 5s
-      retries: 15
+      timeout: 30s
+      retries: 30
+      start_period: 120s
     restart: unless-stopped
     networks:
       - fixigo-net
@@ -80,14 +138,16 @@ services:
     ports:
       - "8186:8086"
     environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://catalogue-mysql:3306/catalogue_db?allowPublicKeyRetrieval=true&useSSL=false
       JAVA_TOOL_OPTIONS: "-Xmx256m -Xms128m"
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
       KEYCLOAK_ISSUER_URI: http://localhost:8181/realms/FixiGo
       KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/FixiGo/protocol/openid-connect/certs
     depends_on:
-      - eureka-server
-    volumes:
-      - catalogue-data:/app/data   # base H2 persistante (survit aux rebuilds)
+      eureka-server:
+        condition: service_started
+      catalogue-mysql:
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - fixigo-net
@@ -98,6 +158,7 @@ services:
     ports:
       - "8187:8087"
     environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/booking_db
       JAVA_TOOL_OPTIONS: "-Xmx256m -Xms128m"
       EUREKA_URL: http://eureka-server:8761/eureka/
       SPRING_RABBITMQ_HOST: rabbitmq
@@ -108,8 +169,8 @@ services:
         condition: service_started
       rabbitmq:
         condition: service_healthy
-    volumes:
-      - booking-data:/app/data   # base H2 persistante (survit aux rebuilds)
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - fixigo-net
@@ -120,6 +181,7 @@ services:
     ports:
       - "8188:8088"
     environment:
+      MONGO_URI: mongodb://mongodb:27017/review_db
       JAVA_TOOL_OPTIONS: "-Xmx256m -Xms128m"
       EUREKA_URL: http://eureka-server:8761/eureka/
       SPRING_RABBITMQ_HOST: rabbitmq
@@ -130,8 +192,8 @@ services:
         condition: service_started
       rabbitmq:
         condition: service_healthy
-    volumes:
-      - review-data:/app/data   # base H2 persistante (survit aux rebuilds)
+      mongodb:
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - fixigo-net
@@ -222,6 +284,9 @@ networks:
     driver: bridge
 
 volumes:
+  mongo-data:
+  booking-pg:
+  catalogue-mysql-data:
   catalogue-data:
   booking-data:
   review-data:

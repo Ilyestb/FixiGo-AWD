@@ -39,13 +39,16 @@ public class ComplaintController {
             throw new BusinessRuleException("Erreur communication booking-service : " + e.status());
         }
         Complaint c = Complaint.builder()
+                .id(UUID.randomUUID())
+                .createdAt(java.time.Instant.now())
                 .bookingId(req.bookingId())
                 .clientId(req.clientId() != null && !req.clientId().isBlank() ? req.clientId() : booking.clientId())
                 .subject(req.subject())
                 .description(req.description())
                 .status(ComplaintStatus.OPEN)
                 .build();
-        c = repo.save(c);
+        c.setUpdatedAt(c.getCreatedAt());
+        c = repo.insert(c);
         return ResponseEntity.created(URI.create("/api/complaints/" + c.getId())).body(ComplaintResponse.from(c));
     }
 
@@ -67,6 +70,7 @@ public class ComplaintController {
     @PatchMapping("/{id}/status")
     public ComplaintResponse updateStatus(@PathVariable UUID id, @Valid @RequestBody UpdateComplaintStatusRequest req) {
         Complaint c = repo.findById(id).orElseThrow(() -> new NotFoundException("Reclamation introuvable : " + id));
+        c.setUpdatedAt(java.time.Instant.now());
         c.setStatus(req.status());
         if (req.resolutionNote() != null) c.setResolutionNote(req.resolutionNote());
         return ComplaintResponse.from(repo.save(c));

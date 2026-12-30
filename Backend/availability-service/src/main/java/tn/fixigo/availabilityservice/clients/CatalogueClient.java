@@ -14,5 +14,5 @@ public interface CatalogueClient {
     List<ProfessionalDto> listProfessionals();
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record ProfessionalDto(UUID id, String name, String username, String email) {}
+    record ProfessionalDto(UUID id, String name, String username, String email, String status) {}
 }

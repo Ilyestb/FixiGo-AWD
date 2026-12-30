@@ -225,3 +225,20 @@ tr:hover td { background: #F8FAFC; }
 
 .stars { color: #F59E0B; letter-spacing: 1px; }
 .section-gap { margin-bottom: 22px; }
+
+.review-entry { padding: 16px 0; border-top: 1px solid #e2e8f0; overflow-wrap: anywhere; }
+.review-entry strong { color: var(--navy); font-size: 1.05rem; }
+.review-entry small { display: block; color: #475569; margin-top: 5px; }
+.review-entry p { margin: 10px 0 0; line-height: 1.55; white-space: pre-wrap; }
+
+.form-grid:has(input[type="time"]) { align-items: end; }
+.form-grid label:has(input[type="time"], input[type="date"], select) { display: grid; gap: 5px; min-width: 0; font-weight: 600; }
+.form-grid label input { min-width: 0; }
+.form-grid button:disabled { opacity: .55; cursor: not-allowed; }
+
+.categories .form-grid { margin-top: 14px; align-items: end; }
+.categories label { display: grid; gap: 6px; font-size: .88rem; font-weight: 600; }
+.categories input { min-width: 0; }
+.category-entry { border-top: 1px solid #e2e8f0; padding: 12px 0; overflow-wrap: anywhere; }
+.category-entry:first-of-type, .categories > .row:first-child { margin-bottom: 12px; }
+.category-entry small { display: block; color: #475569; margin-top: 4px; }

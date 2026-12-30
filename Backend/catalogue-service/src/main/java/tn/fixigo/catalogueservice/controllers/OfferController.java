@@ -19,6 +19,7 @@ import tn.fixigo.catalogueservice.repositories.ProfessionalRepository;
 import tn.fixigo.catalogueservice.repositories.ServiceOfferRepository;
 import tn.fixigo.catalogueservice.services.ArtisanIdentity;
 
+import tn.fixigo.catalogueservice.exceptions.GlobalExceptionHandler.ForbiddenException;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.util.ArrayList;
@@ -88,6 +89,9 @@ public class OfferController {
         identity.checkOwnership(auth, r.professionalId(), "creer");
         ServiceOffer o = new ServiceOffer();
         apply(o, r);
+        if (!identity.isAdmin(auth) && !"APPROVED".equals(o.getProfessional().getStatus())) {
+            throw new ForbiddenException("Votre profil doit être approuvé avant de créer une offre.");
+        }
         o = repo.save(o);
         return ResponseEntity.created(URI.create("/api/offers/" + o.getId())).body(OfferResponse.from(o));
     }

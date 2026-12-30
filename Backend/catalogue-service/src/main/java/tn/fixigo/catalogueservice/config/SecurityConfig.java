@@ -28,12 +28,13 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
             .csrf(csrf -> csrf.disable())
-            .headers(h -> h.frameOptions(f -> f.disable()))
             .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/actuator/**", "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**", "/h2-console/**").permitAll()
+                .requestMatchers("/actuator/**", "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/offers/mine", "/api/professionals/me").authenticated()
                 .requestMatchers(HttpMethod.GET, "/api/**").permitAll()
+                .requestMatchers("/api/professionals", "/api/professionals/**").hasRole("ADMIN")
+                .requestMatchers("/api/categories", "/api/categories/**").hasRole("ADMIN")
                 .requestMatchers("/api/offers/**").hasAnyRole("ARTISAN", "ADMIN")
                 .requestMatchers("/api/**").authenticated()
                 .anyRequest().permitAll()

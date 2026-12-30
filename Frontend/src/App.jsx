@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useNavigate } from 'react-router-dom'
-import { api, GATEWAY_URL, getSavedUser, loginKeycloakDirect, logoutLocal } from './api'
+import { api, getSavedUser } from './api'
 import { handleKeycloakCallback, logoutKeycloakRedirect, startKeycloakLogin } from './keycloak'
 
 function hasRole(user, allowed) {
@@ -33,32 +33,14 @@ function RequireRole({ user, roles, children }) {
   return children
 }
 
-function AuthBar({ user, onAuth }) {
-  const [busy, setBusy] = useState(false)
-  const quick = async (u, p) => {
-    setBusy(true)
-    try { onAuth(await loginKeycloakDirect(u, p)) } catch (e) { alert('Erreur Keycloak: ' + (e.response?.data?.error_description || e.message)) }
-    setBusy(false)
+function AuthBar({ user }) {
+  if (!user) {
+    return <button className="btn sm" onClick={() => startKeycloakLogin()}>Connexion</button>
   }
   return (
     <div className="row">
-      {user ? (
-        <>
-          <span className="badge" style={{ background: 'rgba(6,182,212,0.25)', color: '#67E8F9' }}>
-            {user.username} — {user.roles.join(', ')}
-          </span>
-          <button className="btn sm outline" onClick={() => logoutKeycloakRedirect()}>Déconnexion Keycloak</button>
-        </>
-      ) : (
-        <>
-          <button className="btn sm" disabled={busy} onClick={() => startKeycloakLogin()}>
-            Connexion Keycloak
-          </button>
-          <button className="btn sm outline" disabled={busy} onClick={() => quick('client1', 'client123')}>Client</button>
-          <button className="btn sm outline" disabled={busy} onClick={() => quick('artisan1', 'artisan123')}>Artisan</button>
-          <button className="btn sm outline" disabled={busy} onClick={() => quick('admin1', 'admin123')}>Admin</button>
-        </>
-      )}
+      <span>{user.username}</span>
+      <button className="btn sm outline" onClick={() => logoutKeycloakRedirect()}>Déconnexion</button>
     </div>
   )
 }
@@ -95,27 +77,52 @@ function ClientHome({ user }) {
   }
   useEffect(() => { load() }, [])
 
-  const openBooking = async (o) => {
-    setBookingOffer(o)
+  const [loadingSlots, setLoadingSlots] = useState(false)
+  const [slotFailure, setSlotFailure] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [refreshSlots, setRefreshSlots] = useState(0)
+
+  const openBooking = offer => {
+    setMsg(null)
+    setBookingOffer(offer)
+    setFreeSlots([])
     setSlotId('')
-    try {
-      const { data } = await api.get('/api/slots', { params: { professionalId: o.professionalId, availableOnly: true } })
-      const list = [...data].sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime))
-      setFreeSlots(list)
-      if (list.length) setSlotId(list[0].id)
-    } catch (e) { setFreeSlots([]) }
+    setLoadingSlots(true)
+    setRefreshSlots(v => v + 1)
   }
 
+  useEffect(() => {
+    if (!bookingOffer) return
+    let active = true
+    setLoadingSlots(true)
+    setSlotFailure(false)
+    setSlotId('')
+    setFreeSlots([])
+    const professionalId = bookingOffer.professionalId
+    api.get('/api/slots', { params: { professionalId, availableOnly: true } })
+      .then(({ data }) => {
+        if (!active) return
+        const now = new Date().toLocaleString('sv-SE', { timeZone: 'Africa/Tunis' })
+        setFreeSlots(data.filter(s => s.available && s.professionalId === professionalId &&
+          s.date + ' ' + s.startTime > now)
+          .sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime)))
+      })
+      .catch(() => { if (active) setSlotFailure(true) })
+      .finally(() => { if (active) setLoadingSlots(false) })
+    return () => { active = false }
+  }, [bookingOffer, refreshSlots])
+
+  const canBook = !loadingSlots && !submitting && freeSlots.some(s => s.id === slotId)
   const confirmBooking = async (e) => {
     e.preventDefault()
     if (!user) return setMsg({ err: true, text: 'Connectez-vous via Keycloak pour réserver.' })
+    if (!canBook) return
+    setSubmitting(true)
     try {
-      const slot = freeSlots.find((x) => x.id === slotId)
       const { data } = await api.post('/api/bookings', {
         clientId: user.username,
         offerId: bookingOffer.id,
-        slotId: slotId || null,
-        scheduledAt: slot ? slot.date + 'T' + slot.startTime : null,
+        slotId,
         address,
         notes
       })
@@ -123,8 +130,9 @@ function ClientHome({ user }) {
       setMsg({ err: false, text: `Réservation créée (#${data.id.slice(0, 8)}) — ${bookingOffer.title} (${data.amount} DT)` })
       setBookingOffer(null)
     } catch (err) {
+      if (err.response?.status === 409) setRefreshSlots(v => v + 1)
       setMsg({ err: true, text: err.response?.data?.message || err.message })
-    }
+    } finally { setSubmitting(false) }
   }
 
   return (
@@ -156,13 +164,22 @@ function ClientHome({ user }) {
           <form onSubmit={confirmBooking} className="form-grid">
             <input required placeholder="Adresse d'intervention" value={address} onChange={(e) => setAddress(e.target.value)} />
             <input placeholder="Notes pour l'artisan" value={notes} onChange={(e) => setNotes(e.target.value)} />
-            <select value={slotId} onChange={(e) => setSlotId(e.target.value)} title="Créneau de disponibilité de l'artisan">
-              <option value="">Sans créneau précis</option>
-              {freeSlots.map((x) => <option key={x.id} value={x.id}>Créneau {x.date} de {String(x.startTime).slice(0, 5)} à {String(x.endTime).slice(0, 5)}</option>)}
-            </select>
+            {freeSlots.length ? (
+              <select required aria-label="Créneau obligatoire" value={slotId} disabled={submitting} onChange={e => setSlotId(e.target.value)}>
+                <option disabled value="">Choisir un créneau</option>
+                {freeSlots.map(x => <option key={x.id} value={x.id}>
+                  {x.date.split('-').reverse().join('/')} · {x.startTime.slice(0, 5)} – {x.endTime.slice(0, 5)}
+                </option>)}
+              </select>
+            ) : (
+              <div role="status">
+                {loadingSlots ? 'Recherche des créneaux…' : slotFailure ? 'Disponibilités inaccessibles.' : 'Aucun créneau disponible actuellement.'}
+                {!loadingSlots && <button type="button" className="btn sm outline" onClick={() => openBooking(bookingOffer)}>Actualiser</button>}
+              </div>
+            )}
             <div className="row">
-              <button className="btn" type="submit">Confirmer la réservation</button>
-              <button className="btn outline" type="button" onClick={() => setBookingOffer(null)}>Annuler</button>
+              <button className="btn" type="submit" disabled={!canBook}>Confirmer la réservation</button>
+              <button className="btn outline" type="button" disabled={submitting} onClick={() => setBookingOffer(null)}>Annuler</button>
             </div>
           </form>
         </div>
@@ -189,7 +206,7 @@ function ClientHome({ user }) {
               )}
               <div className="row between">
                 <span className="price">{o.price} DT</span>
-                <button className="btn sm" onClick={() => user ? openBooking(o) : startKeycloakLogin()}>
+                <button className="btn sm" disabled={submitting} onClick={() => user ? openBooking(o) : startKeycloakLogin()}>
                   Réserver
                 </button>
               </div>
@@ -241,13 +258,52 @@ const notifText = (n, artisan = false) => {
   } catch { return raw }
 }
 const notifDate = (n) => n.createdAt ? new Date(n.createdAt).toLocaleString('fr-FR') : ''
+function ReviewList({ reviews, bookings }) {
+  const titles = new Map(bookings.map(b => [b.id, b.offerTitle]))
+  const ordered = [...reviews].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+  return (
+    <section className="card section-gap">
+      <h3>Avis publiés ({ordered.length})</h3>
+      {!ordered.length && <p>Aucun avis publié pour le moment.</p>}
+      {ordered.map(r => (
+        <article className="review-entry" key={r.id}>
+          <div className="row between">
+            <strong>{titles.get(r.bookingId) || 'Service indisponible'}</strong>
+            <span><span className="stars" aria-hidden="true">{'★'.repeat(r.rating)}{'☆'.repeat(5 - r.rating)}</span> {r.rating}/5</span>
+          </div>
+          <small>Par <b>{r.clientId}</b>{r.createdAt && ' · ' + new Date(r.createdAt).toLocaleDateString('fr-FR')}</small>
+          <p>{r.comment?.trim() || 'Sans commentaire'}</p>
+        </article>
+      ))}
+    </section>
+  )
+}
+
+function ReadOnlyReviews({ user }) {
+  const [data, setData] = useState(null)
+  useEffect(() => {
+    let active = true
+    Promise.all([api.get('/api/bookings'), api.get('/api/reviews')])
+      .then(([b, r]) => {
+        const ids = new Set(b.data.map(item => item.id))
+        const reviews = hasRole(user, ['ADMIN']) ? r.data : r.data.filter(item => ids.has(item.bookingId))
+        if (active) setData({ bookings: b.data, reviews })
+      })
+      .catch(() => { if (active) setData({ error: true }) })
+    return () => { active = false }
+  }, [user])
+  if (!data) return <p>Chargement des avis…</p>
+  if (data.error) return <p role="alert">Impossible de charger les avis.</p>
+  return <ReviewList {...data} />
+}
+
 function ClientSpace({ user }) {
   const [bookings, setBookings] = useState([])
   const [payments, setPayments] = useState([])
   const [reviews, setReviews] = useState([])
   const [reviewTarget, setReviewTarget] = useState(null)
   const [rating, setRating] = useState(5)
-  const [comment, setComment] = useState('Excellent travail, ponctuel et professionnel !')
+  const [comment, setComment] = useState('')
   const [complaintTarget, setComplaintTarget] = useState(null)
   const [subject, setSubject] = useState('')
   const [description, setDescription] = useState('')
@@ -264,7 +320,7 @@ function ClientSpace({ user }) {
       ])
       setBookings(b.data)
       setPayments(p.data)
-      setReviews(r.data)
+      setReviews(hasRole(user, ['ADMIN']) ? r.data : r.data.filter(item => item.clientId === user.username))
       setNotifs(n.data)
     } catch (e) {
       setMsg({ err: true, text: 'Erreur API : ' + (e.response?.status || e.message) })
@@ -305,12 +361,16 @@ function ClientSpace({ user }) {
     try { await api.patch('/api/notifications/' + id + '/read'); load() } catch (e) { setMsg({ err: true, text: e.message }) }
   }
 
+  const canReview = b => b && hasRole(user, ['CLIENT']) && !hasRole(user, ['ADMIN', 'ARTISAN'])
+    && b.clientId === user.username && b.status === 'COMPLETED'
+    && !reviews.some(r => r.bookingId === b.id)
+
   const submitReview = async (e) => {
     e.preventDefault()
+    if (!canReview(reviewTarget)) return
     try {
       await api.post('/api/reviews', {
         bookingId: reviewTarget.id,
-        clientId: user.username,
         rating: Number(rating),
         comment
       })
@@ -344,14 +404,14 @@ function ClientSpace({ user }) {
         <div className="stat-card"><div className="label">Avis publiés</div><div className="val">{reviews.length}</div></div>
       </div>
 
-      {reviewTarget && (
+      {canReview(reviewTarget) && (
         <div className="card section-gap" style={{ border: '2px solid var(--turq)' }}>
           <h3>Laisser un avis pour : {reviewTarget.offerTitle}</h3>
           <form onSubmit={submitReview} className="form-grid">
             <select value={rating} onChange={(e) => setRating(e.target.value)}>
               {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} / 5 étoiles</option>)}
             </select>
-            <input required placeholder="Votre commentaire" value={comment} onChange={(e) => setComment(e.target.value)} />
+            <input required maxLength={1000} placeholder="Votre commentaire" value={comment} onChange={(e) => setComment(e.target.value)} />
             <div className="row">
               <button className="btn" type="submit">Publier l&apos;avis</button>
               <button className="btn outline" type="button" onClick={() => setReviewTarget(null)}>Annuler</button>
@@ -390,8 +450,8 @@ function ClientSpace({ user }) {
                   {b.status === 'COMPLETED' && !b.paid && (
                     <button className="btn sm" onClick={() => pay(b)}>Payer</button>
                   )}
-                  {b.status === 'COMPLETED' && (
-                    <button className="btn sm navy" onClick={() => setReviewTarget(b)}>Avis ★</button>
+                  {canReview(b) && (
+                    <button className="btn sm navy" onClick={() => { setComment(''); setRating(5); setReviewTarget(b) }}>Donner mon avis</button>
                   )}
                   {(b.status === 'PENDING' || b.status === 'ACCEPTED') && (
                     <button className="btn sm danger" onClick={() => cancelBooking(b)}>Annuler la réservation</button>
@@ -437,18 +497,7 @@ function ClientSpace({ user }) {
           </table>
         </div>
 
-        <div className="card">
-          <h3>Avis Clients ({reviews.length})</h3>
-          {reviews.length === 0 ? <p style={{ color: '#64748B' }}>Aucun avis pour le moment.</p> : reviews.slice(0, 8).map((r) => (
-            <div key={r.id} style={{ padding: '10px 0', borderBottom: '1px solid #E2E8F0' }}>
-              <div className="row between">
-                <b>{r.clientId}</b>
-                <span className="stars">{'★'.repeat(r.rating)}{'☆'.repeat(5 - r.rating)}</span>
-              </div>
-              <p style={{ fontSize: '0.86rem', color: '#475569' }}>{r.comment}</p>
-            </div>
-          ))}
-        </div>
+        <ReviewList reviews={reviews} bookings={bookings} />
       </div>
     </div>
   )
@@ -464,6 +513,7 @@ function ArtisanSpace({ user }) {
   const [me, setMe] = useState(null)
   const [msg, setMsg] = useState(null)
   const isAdmin = hasRole(user, ['ADMIN'])
+  const canCreate = isAdmin || me?.status === 'APPROVED'
 
   // New offer form
   const [title, setTitle] = useState('')
@@ -476,9 +526,9 @@ function ArtisanSpace({ user }) {
   const [catId, setCatId] = useState('')
 
   // New slot form
-  const [slotDate, setSlotDate] = useState('2026-12-28')
-  const [slotStart, setSlotStart] = useState('09:00')
-  const [slotEnd, setSlotEnd] = useState('11:00')
+  const [slotDate, setSlotDate] = useState(() => new Date().toLocaleDateString('sv-SE'))
+  const [slotStart, setSlotStart] = useState('08:00')
+  const [slotEnd, setSlotEnd] = useState('09:00')
 
   const load = async () => {
     try {
@@ -500,7 +550,7 @@ function ArtisanSpace({ user }) {
           setProId(mine.data.id)
         } catch (e) { setMe(null); setMsg({ err: true, text: e.response?.data?.message || 'Profil artisan introuvable pour ce compte.' }) }
       } else if (!proId && pr.data.length) setProId(pr.data[0].id)
-      if (!catId && ca.data.length) setCatId(ca.data[0].id)
+      setCatId(current => ca.data.some(c => c.id === current) ? current : '')
     } catch (e) { setMsg({ err: true, text: e.response?.status === 403 ? 'Accès 403 réservé aux artisans/admins.' : e.message }) }
   }
   useEffect(() => { load() }, [user])
@@ -515,6 +565,7 @@ function ArtisanSpace({ user }) {
 
   const createOffer = async (e) => {
     e.preventDefault()
+    if (!canCreate) return
     try {
       await api.post('/api/offers', {
         title,
@@ -564,18 +615,37 @@ function ArtisanSpace({ user }) {
     } catch (err) { setMsg({ err: true, text: err.response?.status === 403 ? 'Accès refusé (403) : cette offre appartient à un autre artisan.' : (err.response?.data?.message || err.message) }) }
   }
 
+  const [savingSlot, setSavingSlot] = useState(false)
+  const [slotError, setSlotError] = useState('')
+  const agenda = slots.filter(s => s.professionalId === proId)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime))
+  const overlap = agenda.find(s => s.date === slotDate &&
+    slotStart + ':00' < s.endTime.padEnd(8, ':00') && slotEnd + ':00' > s.startTime.padEnd(8, ':00'))
+  const problem = !slotDate || !slotStart || !slotEnd ? 'Indiquez la date et les deux horaires.'
+    : slotStart >= slotEnd ? 'La fin doit être après le début.'
+    : overlap ? `Créneau déjà occupé de ${overlap.startTime.slice(0, 5)} à ${overlap.endTime.slice(0, 5)}. Choisissez un autre horaire.`
+    : ''
+
   const createSlot = async (e) => {
     e.preventDefault()
+    if (!canCreate) return
+    if (problem || savingSlot || !proId) return
+    setSavingSlot(true)
+    setSlotError('')
     try {
-      await api.post('/api/slots', {
-        professionalId: proId || 'artisan1',
-        date: slotDate,
-        startTime: slotStart,
-        endTime: slotEnd
+      const { data } = await api.post('/api/slots', {
+        professionalId: proId, date: slotDate, startTime: slotStart, endTime: slotEnd
       })
-      setMsg({ err: false, text: `Créneau ${slotDate} (${slotStart}-${slotEnd}) ajouté !` })
-      load()
-    } catch (err) { setMsg({ err: true, text: err.response?.data?.message || err.message }) }
+      setSlots(prev => [...prev, data])
+      setMsg({ err: false, text: `Créneau ${slotDate} (${slotStart}–${slotEnd}) ajouté !` })
+      const minutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3))
+      const next = 2 * minutes(slotEnd) - minutes(slotStart)
+      setSlotStart(slotEnd)
+      setSlotEnd(next < 1440 ? String(Math.floor(next / 60)).padStart(2, '0') + ':' + String(next % 60).padStart(2, '0') : '')
+    } catch (err) {
+      setSlotError(err.response?.data?.message || 'Impossible de créer ce créneau.')
+      if (err.response?.status === 409) load()
+    } finally { setSavingSlot(false) }
   }
 
   const deleteSlot = async (id) => {
@@ -594,6 +664,15 @@ function ArtisanSpace({ user }) {
     <div>
       {msg && <div className={`alert ${msg.err ? 'err' : ''}`}>{msg.text}</div>}
 
+      {!canCreate && me && (
+        <section className="card section-gap row between" role="status">
+          <div>
+            <strong>{me.status === 'PENDING' ? 'Profil en attente d’approbation' : 'Profil non approuvé'}</strong>
+            <p>Vous pourrez ajouter des offres et des créneaux dès que l’administrateur aura approuvé votre profil.</p>
+          </div>
+          <button className="btn sm outline" onClick={load}>Vérifier mon statut</button>
+        </section>
+      )}
       <div className="stat-grid">
         <div className="stat-card"><div className="label">Interventions</div><div className="val">{bookings.length}</div></div>
         <div className="stat-card"><div className="label">Terminées</div><div className="val">{completed.length}</div></div>
@@ -625,7 +704,7 @@ function ArtisanSpace({ user }) {
 
       <div className="card section-gap">
         <h3>Mes Offres de Services ({offers.length}){me && !isAdmin ? ' — ' + me.name : ''}{isAdmin ? ' — vue administrateur (tous les artisans)' : ''}</h3>
-        <form onSubmit={createOffer} className="form-grid">
+        {canCreate && (<form onSubmit={createOffer} className="form-grid">
           <input required placeholder="Titre de la prestation" value={title} onChange={(e) => setTitle(e.target.value)} />
           <input required type="number" placeholder="Prix (DT)" value={price} onChange={(e) => setPrice(e.target.value)} />
           {isAdmin ? (
@@ -635,11 +714,12 @@ function ArtisanSpace({ user }) {
           ) : (
             <input readOnly value={me ? me.name + ' (' + me.city + ')' : 'Profil artisan…'} title="Vos offres sont rattachées à votre profil artisan" />
           )}
-          <select value={catId} onChange={(e) => setCatId(e.target.value)}>
+          <select required aria-label="Catégorie de la prestation" value={catId} onChange={(e) => setCatId(e.target.value)}>
+            <option value="" disabled>{categories.length ? 'Choisir une catégorie' : 'Aucune catégorie disponible'}</option>
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-          <button className="btn" type="submit">+ Ajouter une offre</button>
-        </form>
+          <button className="btn" type="submit" disabled={!catId}>+ Ajouter une offre</button>
+        </form>)}
         <table>
           <thead><tr><th>Titre</th><th>Artisan</th><th>Catégorie</th><th>Ville</th><th>Prix</th><th>Actions</th></tr></thead>
           <tbody>
@@ -669,16 +749,20 @@ function ArtisanSpace({ user }) {
 
       <div className="grid-2">
         <div className="card">
-          <h3>Agenda &amp; Créneaux MongoDB ({slots.length})</h3>
-          <form onSubmit={createSlot} className="form-grid">
-            <input type="date" value={slotDate} onChange={(e) => setSlotDate(e.target.value)} />
-            <input type="time" value={slotStart} onChange={(e) => setSlotStart(e.target.value)} />
-            <input type="time" value={slotEnd} onChange={(e) => setSlotEnd(e.target.value)} />
-            <button className="btn sm" type="submit">+ Créneau</button>
-          </form>
-          {slots.slice(0, 8).map((s) => (
+          <h3>Agenda des créneaux ({agenda.length})</h3>
+          {canCreate && (<form onSubmit={createSlot} onChange={() => setSlotError('')} className="form-grid">
+            {isAdmin && <label>Artisan<select value={proId} onChange={e => setProId(e.target.value)}>
+              {professionals.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select></label>}
+            <label>Date<input required type="date" value={slotDate} onChange={e => setSlotDate(e.target.value)} /></label>
+            <label>Début<input required type="time" value={slotStart} onChange={e => setSlotStart(e.target.value)} /></label>
+            <label>Fin<input required type="time" value={slotEnd} onChange={e => setSlotEnd(e.target.value)} /></label>
+            <button className="btn sm" type="submit" disabled={!!problem || !proId || savingSlot}>Ajouter le créneau</button>
+          </form>)}
+          {canCreate && (problem || slotError) && <p className="alert err" role="alert">{problem || slotError}</p>}
+          {agenda.map((s) => (
             <div key={s.id} className="row between" style={{ padding: '8px 0', borderBottom: '1px solid #E2E8F0' }}>
-              <div><b>{s.date}</b> ({s.startTime} - {s.endTime}) — <span className={`badge ${s.available ? 'ok' : 'warn'}`}>{s.available ? 'Disponible' : 'Bloqué'}</span></div>
+              <div><b>{s.date}</b> ({s.startTime.slice(0, 5)} – {s.endTime.slice(0, 5)}) — <span className={`badge ${s.available ? 'ok' : 'warn'}`}>{s.available ? 'Disponible' : 'Bloqué'}</span></div>
               {s.available && <button className="btn sm outline" onClick={() => deleteSlot(s.id)}>Suppr.</button>}
             </div>
           ))}
@@ -698,7 +782,86 @@ function ArtisanSpace({ user }) {
           ))}
         </div>
       </div>
+      <ReadOnlyReviews user={user} />
     </div>
+  )
+}
+
+function CategoryManager() {
+  const [items, setItems] = useState(null)
+  const [draft, setDraft] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState(null)
+
+  useEffect(() => {
+    api.get('/api/categories').then(r => setItems(r.data))
+      .catch(() => setNotice({ err: true, text: 'Impossible de charger les catégories. Actualisez la page.' }))
+  }, [])
+
+  const open = category => {
+    setNotice(null)
+    setDraft({ id: category?.id, name: category?.name || '', description: category?.description || '' })
+  }
+
+  const save = async event => {
+    event.preventDefault()
+    if (busy || !draft.name.trim()) return
+    setBusy(true)
+    const body = { name: draft.name.trim(), description: draft.description.trim() }
+    try {
+      const { data } = draft.id
+        ? await api.put('/api/categories/' + draft.id, body)
+        : await api.post('/api/categories', body)
+      setItems(list => [...list.filter(c => c.id !== data.id), data])
+      setDraft(null)
+      setNotice({ text: draft.id ? 'Catégorie modifiée.' : 'Catégorie ajoutée.' })
+    } catch (e) {
+      setNotice({ err: true, text: e.response?.status === 409 ? 'Une catégorie porte déjà ce nom.' : 'Enregistrement impossible. Veuillez réessayer.' })
+    } finally { setBusy(false) }
+  }
+
+  const remove = async category => {
+    if (!window.confirm('Supprimer la catégorie « ' + category.name + ' » ?')) return
+    setBusy(true)
+    try {
+      await api.delete('/api/categories/' + category.id)
+      setItems(list => list.filter(c => c.id !== category.id))
+      setNotice({ text: 'Catégorie supprimée.' })
+    } catch (e) {
+      setNotice({ err: true, text: e.response?.status === 409
+        ? 'Cette catégorie est utilisée. Réaffectez ses offres avant de la supprimer.'
+        : 'Suppression impossible. Veuillez réessayer.' })
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <section className="card section-gap categories">
+      <div className="row between">
+        <h3>Gestion des catégories {items && '(' + items.length + ')'}</h3>
+        {!draft && <button className="btn sm" disabled={busy || !items} onClick={() => open(null)}>+ Ajouter une catégorie</button>}
+      </div>
+      {draft && <form className="form-grid" onSubmit={save}>
+        <label>Nom<input autoFocus required maxLength={255} placeholder="Ex. Jardinage" value={draft.name}
+          onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
+        <label>Description (facultative)<input maxLength={255} placeholder="Ex. Entretien des jardins" value={draft.description}
+          onChange={e => setDraft({ ...draft, description: e.target.value })} /></label>
+        <div className="row">
+          <button className="btn sm navy" disabled={busy || !draft.name.trim()}>{draft.id ? 'Enregistrer' : 'Ajouter'}</button>
+          <button type="button" className="btn sm outline" disabled={busy} onClick={() => { setDraft(null); setNotice(null) }}>Annuler</button>
+        </div>
+      </form>}
+      {notice && <div role="status" className={notice.err ? 'alert err' : 'alert'}>{notice.text}</div>}
+      {items?.length === 0 && <p>Aucune catégorie pour le moment.</p>}
+      {items && [...items].sort((a,b) => a.name.localeCompare(b.name, 'fr')).map(c => (
+        <div className="row between category-entry" key={c.id}>
+          <div><strong>{c.name}</strong>{c.description && <small>{c.description}</small>}</div>
+          <div className="row">
+            <button className="btn sm outline" disabled={busy || !!draft} onClick={() => open(c)}>Modifier</button>
+            <button className="btn sm danger" disabled={busy || !!draft} onClick={() => remove(c)}>Supprimer</button>
+          </div>
+        </div>
+      ))}
+    </section>
   )
 }
 
@@ -759,6 +922,8 @@ function AdminSpace({ user }) {
           <div className="stat-card"><div className="label">Revenu Net</div><div className="val">{stats.netRevenue} DT</div></div>
         </div>
       )}
+
+      <CategoryManager />
 
       <div className="card section-gap">
         <h3>Artisans &amp; Utilisateurs ({professionals.length} artisans)</h3>
@@ -825,6 +990,7 @@ function AdminSpace({ user }) {
           </tbody>
         </table>
       </div>
+      <ReadOnlyReviews user={user} />
     </div>
   )
 }
@@ -852,14 +1018,13 @@ export default function App() {
     <>
       <nav className="navbar">
         <div className="brand"><span className="brand-dot" />Fixi<span>Go</span></div>
-        <div className="nav-links">
+        {user && <div className="nav-links">
           <NavLink to="/" end>Catalogue</NavLink>
-          {(!user || isClient) && <NavLink to="/client">Espace Client</NavLink>}
-          {(!user || isArtisan) && <NavLink to="/artisan">Espace Artisan</NavLink>}
-          {(!user || isAdmin) && <NavLink to="/admin">Administration</NavLink>}
-          <a href={`${GATEWAY_URL}/swagger-ui/index.html`} target="_blank" rel="noreferrer">Swagger</a>
-        </div>
-        <AuthBar user={user} onAuth={(u) => { if (!u) logoutLocal(); setUser(u) }} />
+          { isClient && <NavLink to="/client">Espace Client</NavLink>}
+          { isArtisan && <NavLink to="/artisan">Espace Artisan</NavLink>}
+          { isAdmin && <NavLink to="/admin">Administration</NavLink>}
+        </div>}
+        <AuthBar user={user} />
       </nav>
       <div className="container">
         {authMsg && <div className="alert">{authMsg}</div>}

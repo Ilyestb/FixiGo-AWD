@@ -17,7 +17,7 @@ public final class BookingDtos {
     public record CreateBookingRequest(
             @NotBlank String clientId,
             @NotNull UUID offerId,
-            String slotId,
+            @NotBlank(message = "Choisissez un créneau disponible.") String slotId,
             LocalDateTime scheduledAt,
             @NotBlank String address,
             String notes

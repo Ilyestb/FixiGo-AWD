@@ -8,5 +8,6 @@ import java.util.List;
 import java.util.UUID;
 
 public interface ServiceOfferRepository extends JpaRepository<ServiceOffer, UUID>, JpaSpecificationExecutor<ServiceOffer> {
+    boolean existsByCategory_Id(UUID categoryId);
     List<ServiceOffer> findByProfessionalId(UUID professionalId);
 }

@@ -1,37 +1,28 @@
 package tn.fixigo.reviewservice.entities;
 
-import jakarta.persistence.*;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.mapping.Document;
 import lombok.*;
 
 import java.time.Instant;
 import java.util.UUID;
 
-@Entity
-@Table(name = "reviews")
+@Document(collection = "reviews")
 @Getter @Setter @NoArgsConstructor @AllArgsConstructor @Builder
 public class Review {
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(nullable = false, unique = true)
+    @org.springframework.data.mongodb.core.index.Indexed(unique = true)
     private UUID bookingId;
 
-    @Column(nullable = false)
     private String clientId;
 
     private UUID professionalId;
 
-    @Column(nullable = false)
     private Integer rating;
 
-    @Column(length = 1000)
     private String comment;
 
     private Instant createdAt;
-
-    @PrePersist
-    void onCreate() {
-        createdAt = Instant.now();
-    }
 }

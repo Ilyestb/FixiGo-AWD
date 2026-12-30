@@ -14,6 +14,10 @@ import tn.fixigo.reviewservice.entities.Review;
 import tn.fixigo.reviewservice.exceptions.GlobalExceptionHandler.*;
 import tn.fixigo.reviewservice.repositories.ReviewRepository;
 
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import java.util.Collection;
+import java.util.Map;
 import java.net.URI;
 import java.util.List;
 import java.util.UUID;
@@ -29,7 +33,15 @@ public class ReviewController {
 
     @PostMapping
     @Operation(summary = "Deposer un avis (verifie via booking-service que la reservation est COMPLETED)")
-    public ResponseEntity<ReviewResponse> create(@Valid @RequestBody CreateReviewRequest req) {
+    public ResponseEntity<ReviewResponse> create(@Valid @RequestBody CreateReviewRequest req, @AuthenticationPrincipal Jwt jwt) {
+        Map<String, Object> realm = jwt.getClaim("realm_access");
+        String client = jwt.getClaimAsString("preferred_username");
+        if (realm == null || !(realm.get("roles") instanceof Collection<?> roles)
+                || !roles.contains("CLIENT") || roles.contains("ADMIN") || roles.contains("ARTISAN")
+                || client == null || client.isBlank()
+                || (req.clientId() != null && !client.equals(req.clientId()))) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
         if (repo.existsByBookingId(req.bookingId())) {
             throw new ConflictException("Un avis existe deja pour cette reservation : " + req.bookingId());
         }
@@ -41,17 +53,26 @@ public class ReviewController {
         } catch (FeignException e) {
             throw new BusinessRuleException("Erreur communication booking-service : " + e.status());
         }
+        if (!client.equals(booking.clientId())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
         if (!"COMPLETED".equalsIgnoreCase(booking.status())) {
             throw new BusinessRuleException("Impossible de noter une intervention non terminee (statut: " + booking.status() + ")");
         }
         Review r = Review.builder()
+                .id(UUID.randomUUID())
+                .createdAt(java.time.Instant.now())
                 .bookingId(req.bookingId())
-                .clientId(req.clientId() != null && !req.clientId().isBlank() ? req.clientId() : booking.clientId())
+                .clientId(client)
                 .professionalId(booking.professionalId())
                 .rating(req.rating())
                 .comment(req.comment())
                 .build();
-        r = repo.save(r);
+        try {
+            r = repo.insert(r);
+        } catch (org.springframework.dao.DuplicateKeyException ex) {
+            throw new ConflictException("Un avis existe déjà pour cette réservation.");
+        }
         return ResponseEntity.created(URI.create("/api/reviews/" + r.getId())).body(ReviewResponse.from(r));
     }
 
@@ -77,12 +98,5 @@ public class ReviewController {
         List<Review> list = repo.findByProfessionalIdOrderByCreatedAtDesc(professionalId);
         double avg = list.stream().mapToInt(Review::getRating).average().orElse(0.0);
         return new RatingSummary(professionalId, list.size(), Math.round(avg * 100.0) / 100.0);
-    }
-
-    @DeleteMapping("/{id}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable UUID id) {
-        Review r = repo.findById(id).orElseThrow(() -> new NotFoundException("Avis introuvable : " + id));
-        repo.delete(r);
     }
 }

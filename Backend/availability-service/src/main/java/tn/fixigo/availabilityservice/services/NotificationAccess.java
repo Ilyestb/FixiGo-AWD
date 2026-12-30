@@ -34,7 +34,7 @@ public class NotificationAccess {
         return auth == null ? null : auth.getName();
     }
 
-    public Optional<String> professionalId(Authentication auth) {
+    public Optional<CatalogueClient.ProfessionalDto> professional(Authentication auth) {
         if (!hasRole(auth, "ARTISAN")) return Optional.empty();
         List<CatalogueClient.ProfessionalDto> pros;
         try {
@@ -50,14 +50,14 @@ public class NotificationAccess {
         if (p.isEmpty()) {
             p = pros.stream().filter(x -> x.email() != null && email != null && x.email().equalsIgnoreCase(email)).findFirst();
         }
-        return p.map(x -> x.id().toString());
+        return p;
     }
 
     public List<String> recipients(Authentication auth) {
         List<String> ids = new ArrayList<>();
         String u = username(auth);
         if (u != null) ids.add(u);
-        professionalId(auth).ifPresent(ids::add);
+        professional(auth).map(p -> p.id().toString()).ifPresent(ids::add);
         return ids;
     }
 }

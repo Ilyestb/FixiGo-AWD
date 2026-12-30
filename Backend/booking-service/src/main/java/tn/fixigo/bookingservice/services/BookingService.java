@@ -46,6 +46,20 @@ public class BookingService {
             throw new BusinessRuleException("L'offre selectionnee n'est pas active");
         }
 
+        AvailabilityClient.Slot slot;
+        try {
+            slot = availabilityClient.getSlot(req.slotId());
+        } catch (FeignException.NotFound e) {
+            throw new ConflictException("Ce créneau n'existe plus.");
+        } catch (FeignException e) {
+            throw new BusinessRuleException("Impossible de vérifier les disponibilités.");
+        }
+        LocalDateTime start = slot.date().atTime(slot.startTime());
+        if (!offer.professionalId().toString().equals(slot.professionalId()) || !slot.available()
+                || !start.isAfter(LocalDateTime.now(java.time.ZoneId.of("Africa/Tunis")))) {
+            throw new ConflictException("Ce créneau est indisponible pour cette prestation.");
+        }
+
         // professionalId toujours repris de l'offre (catalogue-service), jamais fourni par le client
         Booking booking = Booking.builder()
                 .clientId(req.clientId())
@@ -53,7 +67,7 @@ public class BookingService {
                 .professionalId(offer.professionalId())
                 .offerTitle(offer.title())
                 .slotId(req.slotId())
-                .scheduledAt(req.scheduledAt() != null ? req.scheduledAt() : LocalDateTime.now().plusDays(1))
+                .scheduledAt(start)
                 .address(req.address())
                 .notes(req.notes())
                 .amount(offer.price())
@@ -63,16 +77,12 @@ public class BookingService {
 
         booking = bookingRepository.save(booking);
 
-        if (req.slotId() != null && !req.slotId().isBlank()) {
-            try {
-                availabilityClient.blockSlot(req.slotId(), booking.getId());
-            } catch (FeignException.NotFound e) {
-                throw new NotFoundException("Creneau introuvable dans availability-service : " + req.slotId());
-            } catch (FeignException.Conflict e) {
-                throw new ConflictException("Creneau deja reserve : " + req.slotId());
-            } catch (FeignException e) {
-                throw new BusinessRuleException("Erreur blocage creneau availability-service : " + e.status());
-            }
+        try {
+            availabilityClient.blockSlot(req.slotId(), booking.getId());
+        } catch (FeignException.NotFound | FeignException.Conflict e) {
+            throw new ConflictException("Ce créneau vient de devenir indisponible.");
+        } catch (FeignException e) {
+            throw new BusinessRuleException("Impossible de bloquer le créneau.");
         }
 
         recordHistory(booking, null, BookingStatus.PENDING, req.clientId(), "Création de la réservation");
